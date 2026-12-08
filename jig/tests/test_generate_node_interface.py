@@ -2796,6 +2796,58 @@ def test_sync_group_too_many_topics(tmp_path):
     assert result.returncode != 0
 
 
+def run_generator_with_parameters(tmp_path, parameters_yaml, python_args=()):
+    """Run the generator on an interface whose parameters section is validated via parameter.schema.yaml."""
+    yaml_file = tmp_path / "test.yaml"
+    yaml_file.write_text(f"parameters:\n{parameters_yaml}\npublishers: []\n")
+    return subprocess.run(
+        [
+            "python3",
+            *python_args,
+            str(SCRIPT_PATH),
+            str(yaml_file),
+            "--language",
+            "cpp",
+            "--package",
+            "test_package",
+            "--node-name",
+            "test_node",
+            "--output",
+            str(tmp_path),
+        ],
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_schema_validation_no_ref_resolver_deprecation_warning(tmp_path):
+    """Schema validation should not use jsonschema's deprecated RefResolver on jsonschema >= 4.18."""
+    result = run_generator_with_parameters(
+        tmp_path,
+        "  rate:\n    type: double\n    default_value: 10.0\n",
+        python_args=("-W", "always::DeprecationWarning"),
+    )
+    assert result.returncode == 0, f"Script failed:\n{result.stderr}"
+    assert "RefResolver" not in result.stderr
+
+
+def test_parameter_definition_invalid_type(tmp_path):
+    """A parameter definition is validated against parameter.schema.yaml through the interface schema $ref."""
+    result = run_generator_with_parameters(tmp_path, "  rate:\n    type: not_a_type\n")
+    assert result.returncode != 0
+    assert "Interface validation failed" in result.stderr
+    assert "[parameters -> rate -> type]" in result.stderr
+
+
+def test_parameter_definition_unknown_key(tmp_path):
+    """Unknown keys in a parameter definition are rejected by parameter.schema.yaml."""
+    result = run_generator_with_parameters(tmp_path, "  rate:\n    type: double\n    unit: hz\n")
+    assert result.returncode != 0
+    assert "Interface validation failed" in result.stderr
+    assert "[parameters -> rate]" in result.stderr
+    assert "unit" in result.stderr
+
+
 if __name__ == "__main__":
     # Allow running directly with python
     pytest.main([__file__, "-v"])

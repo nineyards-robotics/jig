@@ -8,6 +8,7 @@ Parses interface.yaml and generates C++ header with publishers, subscribers, con
 import argparse
 from dataclasses import dataclass
 from enum import Enum
+import inspect
 from pathlib import Path
 import re
 import sys
@@ -15,7 +16,7 @@ import tempfile
 
 from ament_index_python.packages import get_package_share_directory
 from jinja2 import Environment, FileSystemLoader
-from jsonschema import Draft7Validator, RefResolver
+from jsonschema import Draft7Validator
 import yaml
 
 from typing import Any, Dict, List, Set
@@ -388,11 +389,21 @@ def validate_with_schema(interface_data: Dict[str, Any]) -> None:
     """
     interface_schema, parameter_schema = load_schemas()
 
-    # Create a resolver that knows about the parameter schema (for $ref resolution)
-    store = {"parameter.schema.yaml": parameter_schema}
-    resolver = RefResolver.from_schema(interface_schema, store=store)
+    # interface.schema.yaml $refs into parameter.schema.yaml, so make it resolvable under that name
+    if "registry" in inspect.signature(Draft7Validator).parameters:
+        # jsonschema >= 4.18 resolves $refs through the referencing library (RefResolver is deprecated)
+        from referencing import Registry
+        from referencing.jsonschema import DRAFT7
 
-    validator = Draft7Validator(interface_schema, resolver=resolver)
+        registry = Registry().with_resource("parameter.schema.yaml", DRAFT7.create_resource(parameter_schema))
+        validator = Draft7Validator(interface_schema, registry=registry)
+    else:
+        # Older jsonschema (3.2 on Humble, 4.10 on Ubuntu 24.04) has no registry support, only RefResolver
+        from jsonschema import RefResolver
+
+        resolver = RefResolver.from_schema(interface_schema, store={"parameter.schema.yaml": parameter_schema})
+        validator = Draft7Validator(interface_schema, resolver=resolver)
+
     errors = list(validator.iter_errors(interface_data))
 
     if errors:
